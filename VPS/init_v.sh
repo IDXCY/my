@@ -51,7 +51,7 @@ EOF
 
     log "测速对比 IPv4 与 IPv6 响应速度..."
     local t_v4 t_v6
-    t_v4=$(curl -4 -o /dev/null -s -w '%{time_connect}' --connect-timeout 3 http://1.1.1 2>/dev/null || echo "999")
+    t_v4=$(curl -4 -o /dev/null -s -w '%{time_connect}' --connect-timeout 3 http://1.1.1.1 2>/dev/null || echo "999")
     t_v6=$(curl -6 -o /dev/null -s -w '%{time_connect}' --connect-timeout 3 http://[2606:4700:4700::1111] 2>/dev/null || echo "999")
     log "测速结果 -> IPv4: ${t_v4}s | IPv6: ${t_v6}s"
 
@@ -92,7 +92,14 @@ setup_base_packages() {
     write_file /etc/needrestart/conf.d/99-automation.conf <<< '$nrconf{restart} = "a";'
 
     apt-get update -y && apt-get upgrade -y
-    apt-get install -y curl wget git zsh tmux tree htop ncdu vim dnsutils mtr-tiny cron
+    apt-get install -y curl wget git zsh tmux tree htop ncdu vim dnsutils mtr-tiny cron fzf ripgrep fd-find bat zoxide
+    apt-get install -y eza 2>/dev/null || apt-get install -y exa 2>/dev/null || true
+    apt-get install -y fastfetch 2>/dev/null || apt-get install -y neofetch 2>/dev/null || true
+
+    # Ubuntu/Debian 下 fd 和 bat 命令名兼容软链接
+    mkdir -p /usr/local/bin
+    command -v fdfind >/dev/null 2>&1 && [ ! -e /usr/local/bin/fd ] && ln -s "$(command -v fdfind)" /usr/local/bin/fd
+    command -v batcat >/dev/null 2>&1 && [ ! -e /usr/local/bin/bat ] && ln -s "$(command -v batcat)" /usr/local/bin/bat
 
     if [ "$PROXY_USED" -eq 1 ]; then
         git config --global http.proxy "$http_proxy"
@@ -100,39 +107,86 @@ setup_base_packages() {
     fi
 }
 
-# ==================== 4. Zsh + Oh My Zsh 环境 ====================
-clone_github() {
-    rm -rf ~/.oh-my-zsh
+# ==================== 4. Zsh + P10k + 现代 CLI 环境 ====================
+clone_or_update() {
     local repo="$1" target_dir="$2"
-    [ -d "$target_dir" ] && return 0
+    if [ -d "$target_dir/.git" ]; then
+        git -C "$target_dir" pull --ff-only >/dev/null 2>&1 || true
+        return 0
+    fi
 
+    rm -rf "$target_dir"
     local url="https://github.com/${repo}.git"
     if ! git clone --depth=1 "$url" "$target_dir" 2>/dev/null; then
         warn "GitHub 克隆 ${repo} 失败，尝试镜像加速..."
-        git clone --depth=1 "https://gh-proxy.com/${url}" "$target_dir" || warn "${repo} 克隆失败，已跳过"
+        git clone --depth=1 "https://ghfast.top/${url}" "$target_dir" 2>/dev/null || \
+        git clone --depth=1 "https://gh-proxy.com/${url}" "$target_dir" || \
+        warn "${repo} 克隆失败，已跳过"
     fi
 }
 
 setup_zsh_env() {
-    log "部署 Zsh 与 Oh My Zsh (目标用户: ${TARGET_USER})..."
+    log "部署 Zsh + P10k + 现代 CLI (目标用户: ${TARGET_USER})..."
     local zsh_dir="${TARGET_HOME}/.oh-my-zsh"
 
-    clone_github "ohmyzsh/ohmyzsh" "$zsh_dir"
-    clone_github "zsh-users/zsh-autosuggestions" "$zsh_dir/custom/plugins/zsh-autosuggestions"
-    clone_github "zsh-users/zsh-syntax-highlighting" "$zsh_dir/custom/plugins/zsh-syntax-highlighting"
+    clone_or_update "ohmyzsh/ohmyzsh" "$zsh_dir"
+    mkdir -p "$zsh_dir/custom/themes" "$zsh_dir/custom/plugins"
+    clone_or_update "romkatv/powerlevel10k" "$zsh_dir/custom/themes/powerlevel10k"
+    clone_or_update "zsh-users/zsh-autosuggestions" "$zsh_dir/custom/plugins/zsh-autosuggestions"
+    clone_or_update "zsh-users/zsh-syntax-highlighting" "$zsh_dir/custom/plugins/zsh-syntax-highlighting"
 
     write_file "${TARGET_HOME}/.zshrc" <<'EOF'
 export ZSH="$HOME/.oh-my-zsh"
-ZSH_THEME="robbyrussell"
+ZSH_THEME="powerlevel10k/powerlevel10k"
 plugins=(git zsh-autosuggestions zsh-syntax-highlighting)
-[ -f "$ZSH/oh-my-zsh.sh" ] && source "$ZSH/oh-my-zsh.sh"
 
-export HISTFILE="$HOME/.zsh_history" HISTSIZE=5000 SAVEHIST=5000
+[ -f "$ZSH/oh-my-zsh.sh" ] && source "$ZSH/oh-my-zsh.sh"
+[[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
+
+export LANG=en_US.UTF-8
+export HISTFILE="$HOME/.zsh_history" HISTSIZE=10000 SAVEHIST=10000
 setopt BANG_HIST EXTENDED_HISTORY INC_APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE
-alias ll='ls -alF --color=auto' grep='grep --color=auto'
+
+command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"
+if command -v fzf >/dev/null 2>&1; then
+    source <(fzf --zsh) 2>/dev/null || [ -f /usr/share/doc/fzf/examples/key-bindings.zsh ] && source /usr/share/doc/fzf/examples/key-bindings.zsh
+fi
+
+if command -v eza >/dev/null 2>&1; then
+    alias ls="eza --icons"
+    alias ll="eza -lah --icons"
+    alias la="eza -a --icons"
+elif command -v exa >/dev/null 2>&1; then
+    alias ls="exa --icons"
+    alias ll="exa -lah --icons"
+    alias la="exa -a --icons"
+else
+    alias ll="ls -alF --color=auto"
+fi
+
+command -v fastfetch >/dev/null 2>&1 && alias ff="fastfetch" || alias ff="neofetch"
+alias zi="zoxide query -i"
+alias cls="clear"
+alias p10kcfg="p10k configure"
+alias grep="grep --color=auto"
 EOF
 
-    chown -R "${TARGET_USER}:${TARGET_USER}" "$zsh_dir" "${TARGET_HOME}/.zshrc"
+    # 生成与 Termux 同款高对比度 P10k 配置（目录前景色默认 255 亮白防发灰）
+    if [ ! -f "${TARGET_HOME}/.p10k.zsh" ]; then
+        write_file "${TARGET_HOME}/.p10k.zsh" <<'EOF'
+typeset -g POWERLEVEL9K_MODE=nerdfont-v3
+typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(os_icon dir vcs prompt_char)
+typeset -g POWERLEVEL9K_RIGHT_PROMPT_ELEMENTS=(status command_execution_time background_jobs time)
+typeset -g POWERLEVEL9K_PROMPT_ADD_NEWLINE=true
+typeset -g POWERLEVEL9K_DIR_FOREGROUND=255
+typeset -g POWERLEVEL9K_VCS_CLEAN_FOREGROUND=76
+typeset -g POWERLEVEL9K_VCS_MODIFIED_FOREGROUND=178
+typeset -g POWERLEVEL9K_TIME_FOREGROUND=66
+typeset -g POWERLEVEL9K_TIME_FORMAT='%D{%H:%M}'
+EOF
+    fi
+
+    chown -R "${TARGET_USER}:${TARGET_USER}" "$zsh_dir" "${TARGET_HOME}/.zshrc" "${TARGET_HOME}/.p10k.zsh"
     chsh -s "$(command -v zsh)" "$TARGET_USER"
 }
 
@@ -271,26 +325,26 @@ EOF
 
     # 校验配置语法无误后再重启 SSH 服务
     if sshd -t; then
-    systemctl restart ssh 2>/dev/null || systemctl restart sshd
-log "SSH 加固完成！当前同时监听 22 与 ${ssh_new_port} 端口。"
-warn "请新开终端测试使用 ${ssh_new_port} 端口登录成功后，再手动移除 22 端口！"
-else
-err "sshd 配置校验失败，已跳过重启以防失联，请检查 /etc/ssh/sshd_config.d/00-custom-hardening.conf"
-fi
+        systemctl restart ssh 2>/dev/null || systemctl restart sshd
+        log "SSH 加固完成！当前同时监听 22 与 ${ssh_new_port} 端口。"
+        warn "请新开终端测试使用 ${ssh_new_port} 端口登录成功后，再手动移除 22 端口！"
+    else
+        err "sshd 配置校验失败，已跳过重启以防失联，请检查 /etc/ssh/sshd_config.d/00-custom-hardening.conf"
+    fi
 }
 
 # ==================== 主执行流程 ====================
-
 main() {
-log "运行环境: $([ "$IS_WSL" -eq 1 ] && echo 'Windows WSL' || echo '独立 Linux VPS')"
-setup_dns_and_dualstack
-setup_network_proxy
-setup_base_packages
-setup_zsh_env
-if [ "$IS_WSL" -eq 0 ]; then
-setup_vps_tuning
-setup_vps_security
-fi
-log "初始化全部完成！"
+    log "运行环境: $([ "$IS_WSL" -eq 1 ] && echo 'Windows WSL' || echo '独立 Linux VPS')"
+    setup_dns_and_dualstack
+    setup_network_proxy
+    setup_base_packages
+    setup_zsh_env
+    if [ "$IS_WSL" -eq 0 ]; then
+        setup_vps_tuning
+        setup_vps_security
+    fi
+    log "初始化全部完成！"
 }
+
 main "$@"

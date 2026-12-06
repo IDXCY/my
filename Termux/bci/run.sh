@@ -9,7 +9,7 @@ TERMUX_CERT="/data/data/com.termux/files/usr/etc/tls/cert.pem"
 
 # 通用报错退出与 CSV 第一列提取函数
 die() { echo -e "❌ $*" >&2; exit 1; }
-extract_ips() { awk -F',' -v n="$2" 'NR>1 && NR<=(n+1) {print $1}' "$1"; }
+extract_ips() { awk -F',' 'NR>1 {print $1}' "$1"; }
 
 # 1. 基础环境与配置校验
 [ -f "config.conf" ] || die "错误：找不到 config.conf 配置文件"
@@ -55,14 +55,14 @@ speedtest_funnel() {
     [ -s "$src_file" ] || die "错误：IP 段文件 ${src_file} 不存在或为空"
 
     # Stage 1: 粗筛前 300 -> Stage 2: 复筛前 100 -> Stage 3: 测下载速度
-    run_stage "${proto} Stage 1" "$src_file" "$TMP_CSV" -dd -n 400 -t 2 -tll 60 -tl 600 -tlr 1 -debug
-    extract_ips "$TMP_CSV" 300 > "$TMP_IP"
+    run_stage "${proto} Stage 1" "$src_file" "$TMP_CSV" -dd -n 200 -t 4 -tll 60 -tl 600 -tlr 1
+    extract_ips "$TMP_CSV" > "$TMP_IP"
 
-    run_stage "${proto} Stage 2" "$TMP_IP" "$TMP_CSV" -dd -httping -n 50 -t 10 -tll 60 -tl 600 -tlr 0.3 -debug
-    extract_ips "$TMP_CSV" 100 > "$TMP_IP"
+    run_stage "${proto} Stage 2" "$TMP_IP" "$TMP_CSV" -dd -httping -n 100 -t 30 -tll 60 -tl 600 -tlr 0.1
+    extract_ips "$TMP_CSV" > "$TMP_IP"
 
-    run_stage "${proto} Stage 3" "$TMP_IP" "$final_csv" -n 30 -t 2 -dn 10 -dt 10 -tll 60 -tl 600 -tlr 1 -sl 2 -debug
-    extract_ips "$final_csv" "$keep_num"
+    run_stage "${proto} Stage 3" "$TMP_IP" "$final_csv" -n 50 -t 4 -dn 10 -dt 10 -tll 60 -tl 600 -tlr 1 -sl 2
+    extract_ips "$final_csv" | head -n "$keep_num"
 }
 
 # 执行 IPv4 与 IPv6 测速
